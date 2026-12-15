@@ -1849,9 +1849,12 @@
       document.getElementById('kpiSavingsRate').textContent = totalIncome > 0
         ? (net >= 0 ? (isEn ? `Savings rate: ${savingsRate}%` : `نسبة الادخار: ${savingsRate}%`) : (isEn ? `Deficit: ${Math.abs(savingsRate)}%` : `عجز بنسبة ${Math.abs(savingsRate)}%`))
         : (isEn ? 'Add income to calculate savings rate' : 'أضف دخلاً لحساب نسبة الادخار');
+      const latestBal = getLatestTransactionBankBalance();
+      state.bankBalance = latestBal;
+      saveJson(BANK_BALANCE_KEY, state.bankBalance);
       const bbEl = document.getElementById('kpiBankBalance');
-      if (state.bankBalance !== null && state.bankBalance !== undefined) {
-        bbEl.textContent = isEn ? `Bank balance: ${formatMoney(state.bankBalance)}` : `آخر رصيد بنكي متاح: ${formatMoney(state.bankBalance)}`;
+      if (latestBal !== null && latestBal !== undefined) {
+        bbEl.textContent = isEn ? `Bank balance: ${formatMoney(latestBal)}` : `آخر رصيد بنكي متاح: ${formatMoney(latestBal)}`;
       } else {
         bbEl.textContent = isEn ? 'Set bank balance' : 'تحديد الرصيد البنكي';
       }
@@ -2794,7 +2797,11 @@
       const tx = state.transactions.find(t => t.id === viewingSmsTxId);
       if (!tx) return;
       const _v = document.getElementById('smsDetailInput').value.trim(); tx.rawSms = _v; tx.rawText = _v;
+      const _parsedBal = extractBankBalanceFromText(_v);
+      if (_parsedBal !== null) tx.bankBalance = _parsedBal;
+      else delete tx.bankBalance;
       saveTransactions();
+      render();
       smsDetailModal.classList.add('hidden');
       showToast(state.lang === 'en' ? 'Note / SMS saved' : 'تم حفظ نص الرسالة');
     });
@@ -3227,7 +3234,8 @@ Return ONLY a JSON array of objects, each with:
   * If income: [${INCOME_CATEGORIES.join(', ')}]
   * If excluded (transfer between own accounts, refund/carryover, loan): [${EXCLUDED_CATEGORIES.join(', ')}]
 - "note": short merchant/description (string)
-- "date": "YYYY-MM-DD" (use ${todayIso} if date is missing)`;
+- "date": "YYYY-MM-DD" (use ${todayIso} if date is missing)
+- "bankBalance": number or null (available/current bank balance after transaction if mentioned, e.g. from "الرصيد الحالي هو 20.868 OMR" or "الرصيد المتوفر", else null)`;
     }
 
     let pendingReviewItems = [];
@@ -3250,7 +3258,10 @@ Return ONLY a JSON array of objects, each with:
         const catVal = validCats.includes(it.category) ? it.category : (validCats[0] || 'تسوق ومستلزمات');
         const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(it.date || '') ? it.date : new Date().toISOString().slice(0, 10);
         const rawMsg = String(it.rawSms || it.rawText || fallbackRaw || '').trim();
-        return { amount: omrAmt, type: typeVal, category: catVal, note: noteStr, date: dateVal, rawSms: rawMsg };
+        const parsedBal = (it.bankBalance !== undefined && it.bankBalance !== null && Number.isFinite(Number(it.bankBalance)))
+          ? Number(it.bankBalance)
+          : extractBankBalanceFromText(rawMsg);
+        return { amount: omrAmt, type: typeVal, category: catVal, note: noteStr, date: dateVal, rawSms: rawMsg, bankBalance: parsedBal };
       });
       renderSmsReviewList();
       document.getElementById('smsInputView').classList.add('hidden');
@@ -3331,6 +3342,9 @@ Return ONLY a JSON array of objects, each with:
         if (!it.amount || it.amount <= 0) return;
         const m = getFinancialCycle(it.date);
         const rawTxt = (it.rawSms || '').trim();
+        const itemBal = (it.bankBalance !== undefined && it.bankBalance !== null && Number.isFinite(Number(it.bankBalance)))
+          ? Number(it.bankBalance)
+          : extractBankBalanceFromText(rawTxt);
         state.transactions.push({
           id: Date.now() + idx,
           month: m,
@@ -3340,7 +3354,8 @@ Return ONLY a JSON array of objects, each with:
           note: it.note || 'عملية',
           date: it.date,
           rawSms: rawTxt,
-          rawText: rawTxt
+          rawText: rawTxt,
+          ...(itemBal !== null ? { bankBalance: itemBal } : {})
         });
         savedCnt++;
       });
@@ -3421,14 +3436,8 @@ ${rawTextCheck}`;
         if (preYmd) msgDateForBal = `${preYmd[1]}-${preYmd[2]}-${preYmd[3]}`;
         else if (preDmy) msgDateForBal = `${preDmy[3]}-${preDmy[2]}-${preDmy[1]}`;
 
-        // 1. استخراج الرصيد الحالي/المتاح وتحديثه فقط إذا كانت الرسالة أحدث أو مساوية لآخر تاريخ محفوظ
-        const balMatch = text.match(/(?:ال)?رصيد(?:كم)?\s*(?:الحالي|المتبقي|المتاح)?\s*(?:هو|:)?\s*(?:OMR|SAR|AED|USD|EGP)?\s*(\d+(?:\.\d+)?)/i);
-        if (balMatch && (!state.bankBalanceDate || msgDateForBal >= state.bankBalanceDate)) {
-          state.bankBalance = parseFloat(balMatch[1]);
-          state.bankBalanceDate = msgDateForBal;
-          saveJson(BANK_BALANCE_KEY, state.bankBalance);
-          saveJson(BANK_BAL_DATE_KEY, state.bankBalanceDate);
-        }
+        // 1. استخراج الرصيد الحالي/المتاح وتخزينه داخل العملية نفسها
+        const extractedBal = extractBankBalanceFromText(text);
 
         // 2. تنظيف النص من أرقام الحسابات والبطاقات والرصيد والتواريخ والأوقات قبل استخراج المبلغ
         const cleaned = text
@@ -3529,6 +3538,8 @@ ${rawTextCheck}`;
             matchingDebit.note = state.lang === 'en' ? `Transfer to ${note}` : `تحويل إلى ${note}`;
             matchingDebit.category = 'تحويلات';
             matchingDebit.rawSms = (matchingDebit.rawSms ? matchingDebit.rawSms + '\n---\n' : '') + text;
+            matchingDebit.rawText = matchingDebit.rawSms;
+            if (extractedBal !== null) matchingDebit.bankBalance = extractedBal;
             skippedDup++;
             return;
           }
@@ -3549,7 +3560,9 @@ ${rawTextCheck}`;
           category,
           note,
           date: txDate,
-          rawSms: text
+          rawSms: text,
+          rawText: text,
+          ...(extractedBal !== null ? { bankBalance: extractedBal } : {})
         });
         addedCount++;
       });
@@ -3847,7 +3860,20 @@ ${rawTextCheck}`;
           amount: diff,
           category: isDecrease ? 'تسوق ومستلزمات' : 'تحويلات ومكافآت',
           note: state.lang === 'en' ? 'Bank Balance Adjustment' : 'تعديل الرصيد البنكي',
-          date: todayStr
+          date: todayStr,
+          bankBalance: newBal
+        });
+        saveTransactions();
+      } else if (oldBal === null || oldBal === undefined) {
+        state.transactions.push({
+          id: Date.now(),
+          month: getFinancialCycle(todayStr),
+          type: 'excluded',
+          amount: newBal,
+          category: 'رصيد مرحل',
+          note: state.lang === 'en' ? 'Opening Bank Balance' : 'رصيد بنكي افتتاحي',
+          date: todayStr,
+          bankBalance: newBal
         });
         saveTransactions();
       }
@@ -4046,20 +4072,34 @@ ${rawTextCheck}`;
       }
     });
 
-    function syncLatestSmsBalance() {
-      const smsWithBal = state.transactions
-        .filter(t => t.rawSms && /(?:ال)?رصيد(?:كم)?\s*(?:الحالي|المتبقي|المتاح)?\s*(?:هو|:)?\s*(?:OMR|SAR|AED|USD|EGP)?\s*(\d+(?:\.\d+)?)/i.test(t.rawSms))
-        .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
-      if (!smsWithBal.length) return;
-      const latest = smsWithBal[0];
-      const m = latest.rawSms.match(/(?:ال)?رصيد(?:كم)?\s*(?:الحالي|المتبقي|المتاح)?\s*(?:هو|:)?\s*(?:OMR|SAR|AED|USD|EGP)?\s*(\d+(?:\.\d+)?)/i);
-      if (!m) return;
-      if (!state.bankBalanceDate || latest.date > state.bankBalanceDate) {
-        state.bankBalance = parseFloat(m[1]);
-        state.bankBalanceDate = latest.date;
-        saveJson(BANK_BALANCE_KEY, state.bankBalance);
-        saveJson(BANK_BAL_DATE_KEY, state.bankBalanceDate);
+    function extractBankBalanceFromText(txt) {
+      if (!txt) return null;
+      const s = String(txt).replace(/\b0MR\b/gi, 'OMR');
+      const m = s.match(/(?:(?:ال)?رصيد(?:كم)?\s*(?:الحالي|المتبقي|المتاح|المتوفر)?|(?:Available|Current)?\s*Balance)\s*(?:هو|is|:|=)?\s*(?:OMR|SAR|AED|USD|EGP|GBP|EUR|ر\.ع\.?|ر\.س\.?|د\.إ\.?)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)/i);
+      if (!m) return null;
+      const num = parseFloat(m[1].replace(/,/g, ''));
+      return Number.isFinite(num) ? num : null;
+    }
+
+    function getLatestTransactionBankBalance() {
+      const sorted = [...state.transactions].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (Number(b.id) || 0) - (Number(a.id) || 0));
+      for (const t of sorted) {
+        if (t.bankBalance !== undefined && t.bankBalance !== null && Number.isFinite(Number(t.bankBalance))) {
+          return Number(t.bankBalance);
+        }
+        const parsed = extractBankBalanceFromText(t.rawSms || t.rawText || '');
+        if (parsed !== null) {
+          t.bankBalance = parsed;
+          return parsed;
+        }
       }
+      return null;
+    }
+
+    function syncLatestSmsBalance() {
+      const latestBal = getLatestTransactionBankBalance();
+      state.bankBalance = latestBal;
+      saveJson(BANK_BALANCE_KEY, state.bankBalance);
     }
 
     document.getElementById('carryoverInput').addEventListener('input', (e) => {
