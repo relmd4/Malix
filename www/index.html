@@ -501,7 +501,6 @@
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h2 class="text-base font-extrabold text-slate-900">سجل العمليات الشهرية</h2>
-          <p class="text-xs text-slate-500">بيانات افتراضية للتجربة — يمكنك الإضافة أو الحذف بحرية</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <div class="inline-flex bg-slate-100 p-1 rounded-lg text-xs font-bold" id="filterTabs">
@@ -2083,14 +2082,14 @@
           return td >= weekStart && td <= weekEnd;
         })
         .reduce((sum, t) => sum + Number(t.amount), 0);
-      const weeklyRefunds = state.transactions
+      const weeklySideIncome = state.transactions
         .filter(t => t.type === 'income' && t.category !== 'راتب ثابت' && t.category !== 'الراتب الأساسي' && t.date)
         .filter(t => {
           const td = new Date(t.date + 'T00:00:00');
           return td >= weekStart && td <= weekEnd;
         })
         .reduce((sum, t) => sum + Number(t.amount), 0);
-      const weeklySpent = Math.max(0, weeklyRawSpent - weeklyRefunds);
+      const weeklySpent = weeklyRawSpent;
 
       const wLimit = Math.max(0, Number(state.weeklyLimit) || 0);
       const wInp = document.getElementById('weeklyLimitInput');
@@ -2100,10 +2099,20 @@
 
       const weeklyNetHint = document.getElementById('weeklyNetHint');
       if (weeklyNetHint) {
-        if (weeklyRefunds > 0) {
-          weeklyNetHint.textContent = isEn
-            ? `Net spending after deducting weekly income (${formatMoney(weeklyRefunds)})`
-            : `صافي الصرف بعد خصم مداخيل الأسبوع (${formatMoney(weeklyRefunds)})`;
+        if (weeklySideIncome > 0) {
+          if (weeklySideIncome > weeklySpent) {
+            const surplus = weeklySideIncome - weeklySpent;
+            weeklyNetHint.className = 'text-[11px] font-semibold text-emerald-600';
+            weeklyNetHint.textContent = isEn
+              ? `Weekly net after side income: +${formatMoney(surplus)} surplus`
+              : `صافي الأسبوع بعد المداخيل الجانبية: +${formatMoney(surplus)} فائض`;
+          } else {
+            const netConsume = weeklySpent - weeklySideIncome;
+            weeklyNetHint.className = 'text-[11px] font-semibold text-slate-600';
+            weeklyNetHint.textContent = isEn
+              ? `Net weekly spend: -${formatMoney(netConsume)}`
+              : `صافي استهلاك الأسبوع: -${formatMoney(netConsume)}`;
+          }
           weeklyNetHint.classList.remove('hidden');
         } else {
           weeklyNetHint.classList.add('hidden');
@@ -3781,7 +3790,6 @@ ${rawTextCheck}`;
         const enV = ['3 Months', '6 Months', '1 Year (12m)', '2 Years (24m)'];
         vLabels.forEach((el, i) => { if (i < 4) el.textContent = isEn ? enV[i] : arV[i]; });
       }
-      setTxt('#view-transactions p.text-xs.text-slate-500', isEn ? 'Sample data — feel free to add, edit, or delete' : 'بيانات افتراضية للتجربة — يمكنك الإضافة أو الحذف بحرية');
       setTxt('#filterTabs button[data-filter="all"]', isEn ? 'All' : 'الكل');
       setTxt('#filterTabs button[data-filter="income"]', isEn ? 'Income' : 'المداخيل');
       setTxt('#filterTabs button[data-filter="expense"]', isEn ? 'Expenses' : 'المصاريف');
