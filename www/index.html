@@ -1200,8 +1200,70 @@
       'سكن وفواتير': ['إيجار', 'كهرباء وماء', 'اتصالات وإنترنت']
     };
 
-    const INCOME_COLORS = ['#10b981', '#059669', '#34d399', '#6ee7b7'];
-    const EXPENSE_COLORS = ['#f43f5e', '#fb7185', '#f97316', '#f59e0b', '#14b8a6', '#06b6d4', '#6366f1', '#8b5cf6'];
+    const INCOME_COLOR_MAP = {
+      'راتب ثابت': '#10B981',
+      'تحويلات ومكافآت': '#3B82F6',
+      'مبلغ مسترد': '#8B5CF6',
+      'استرداد': '#8B5CF6',
+      'عمل حر': '#84CC16',
+      'استثمار وإيجار': '#14B8A6',
+      'استثمارات': '#14B8A6'
+    };
+    const EXPENSE_COLOR_MAP = {
+      'طعام ومقاهي': '#F97316',
+      'مطاعم': '#F97316',
+      'تسوق ومستلزمات': '#EC4899',
+      'تسوق': '#EC4899',
+      'سكن وفواتير': '#EF4444',
+      'فواتير': '#EF4444',
+      'مواصلات ووقود': '#F59E0B',
+      'مواصلات': '#F59E0B',
+      'ترفيه وصحة': '#06B6D4',
+      'صحة': '#06B6D4',
+      'ترفيه': '#6366F1',
+      'التزامات وأقساط': '#6366F1',
+      'الصدقات والزكاة': '#14B8A6',
+      'تحويلات': '#8B5CF6',
+      'أخرى': '#64748B'
+    };
+    const DISTINCT_FALLBACK_PALETTE = [
+      '#F97316', '#3B82F6', '#10B981', '#EC4899',
+      '#8B5CF6', '#06B6D4', '#F59E0B', '#EF4444',
+      '#84CC16', '#14B8A6', '#6366F1', '#D946EF',
+      '#0EA5E9', '#EAB308', '#64748B', '#FB7185'
+    ];
+    function resolveChartColors(entries, fixedMap) {
+      const used = new Set();
+      const result = new Array(entries.length).fill(null);
+      entries.forEach(([cat], idx) => {
+        let matched = fixedMap[cat];
+        if (!matched) {
+          for (const [k, v] of Object.entries(fixedMap)) {
+            if (cat && (cat.includes(k) || k.includes(cat))) { matched = v; break; }
+          }
+        }
+        if (matched && !used.has(matched)) {
+          used.add(matched);
+          result[idx] = matched;
+        }
+      });
+      let extraIdx = 0;
+      entries.forEach((_, idx) => {
+        if (result[idx]) return;
+        const avail = DISTINCT_FALLBACK_PALETTE.find(c => !used.has(c));
+        let chosen = avail;
+        if (!chosen) {
+          const hue = Math.round((extraIdx * 137.508) % 360);
+          chosen = `hsl(${hue}, 72%, 52%)`;
+          extraIdx++;
+        }
+        used.add(chosen);
+        result[idx] = chosen;
+      });
+      return result;
+    }
+    const INCOME_COLORS = DISTINCT_FALLBACK_PALETTE;
+    const EXPENSE_COLORS = DISTINCT_FALLBACK_PALETTE;
 
     const INITIAL_DATA = [
       { id: 1, month: '2026-12', type: 'income', amount: 950, category: 'راتب ثابت', note: 'الراتب الشهري - الشركة', date: '2026-12-01' },
@@ -2114,14 +2176,18 @@
               : `أداء ممتاز! تقدر تصرف اليوم حتى ${formatMoney(dailyAllow)} بأمان مع حماية هدفك.`);
       }
 
-      const incomeEntries = groupByCategory(incomes);
+      const allIncomesTotal = allIncomes.reduce((s, t) => s + Number(t.amount), 0);
+      const incomeEntries = groupByCategory(allIncomes);
       const expenseEntries = groupByCategory(expenses);
 
-      incomeChartInst = renderChart('incomeChart', incomeChartInst, incomeEntries, INCOME_COLORS, 'لا يوجد دخل');
-      expenseChartInst = renderChart('expenseChart', expenseChartInst, expenseEntries, EXPENSE_COLORS, 'لا توجد مصاريف');
+      const resolvedIncomeColors = resolveChartColors(incomeEntries, INCOME_COLOR_MAP);
+      const resolvedExpenseColors = resolveChartColors(expenseEntries, EXPENSE_COLOR_MAP);
 
-      renderBreakdownList('incomeBreakdownList', incomeEntries, totalIncome, INCOME_COLORS, 'لا توجد مداخيل مسجلة لهذا الشهر');
-      renderBreakdownList('expenseBreakdownList', expenseEntries, totalExpense, EXPENSE_COLORS, 'لا توجد مصاريف مسجلة لهذا الشهر', true, expenses);
+      incomeChartInst = renderChart('incomeChart', incomeChartInst, incomeEntries, resolvedIncomeColors, 'لا يوجد دخل');
+      expenseChartInst = renderChart('expenseChart', expenseChartInst, expenseEntries, resolvedExpenseColors, 'لا توجد مصاريف');
+
+      renderBreakdownList('incomeBreakdownList', incomeEntries, allIncomesTotal, resolvedIncomeColors, 'لا توجد مداخيل مسجلة لهذا الشهر');
+      renderBreakdownList('expenseBreakdownList', expenseEntries, totalExpense, resolvedExpenseColors, 'لا توجد مصاريف مسجلة لهذا الشهر', true, expenses);
 
       // Pending receivables banner ("مبالغ معلقة لك بالخارج")
       const pendingItems = state.transactions
@@ -2191,6 +2257,9 @@
                 <span class="text-sm font-extrabold whitespace-nowrap ${amtColor}">
                   ${sign}${formatMoney(t.amount)}
                 </span>
+                <button type="button" data-view-id="${t.id}" class="${(t.rawSms || t.rawText) ? 'text-indigo-500' : 'text-slate-300'} hover:text-indigo-600 p-1 rounded-lg transition" title="نص الرسالة">
+                  <i data-lucide="message-square-text" class="w-4 h-4"></i>
+                </button>
                 <button type="button" data-edit-id="${t.id}" class="text-slate-400 hover:text-indigo-600 p-1 rounded-lg transition" title="تعديل">
                   <i data-lucide="pencil" class="w-4 h-4"></i>
                 </button>
@@ -2724,7 +2793,7 @@
       if (!viewingSmsTxId) return;
       const tx = state.transactions.find(t => t.id === viewingSmsTxId);
       if (!tx) return;
-      tx.rawSms = document.getElementById('smsDetailInput').value.trim();
+      const _v = document.getElementById('smsDetailInput').value.trim(); tx.rawSms = _v; tx.rawText = _v;
       saveTransactions();
       smsDetailModal.classList.add('hidden');
       showToast(state.lang === 'en' ? 'Note / SMS saved' : 'تم حفظ نص الرسالة');
@@ -2816,7 +2885,7 @@
         document.getElementById('smsDetailTitle').textContent = state.lang === 'en' ? 'Bank SMS / Note' : 'نص الرسالة البنكية / ملاحظة';
         document.getElementById('saveSmsDetailBtn').textContent = state.lang === 'en' ? 'Save' : 'حفظ النص';
         document.getElementById('closeSmsDetailOkBtn').textContent = state.lang === 'en' ? 'Close' : 'إغلاق';
-        document.getElementById('smsDetailInput').value = tx.rawSms || '';
+        document.getElementById('smsDetailInput').value = tx.rawSms || tx.rawText || '';
         document.getElementById('smsDetailInput').placeholder = state.lang === 'en' ? 'Write or paste SMS / receipt text here...' : 'اكتب أو الصق نص الرسالة أو الفاتورة هنا...';
         const imgWrap = document.getElementById('smsDetailImgWrap');
         const imgEl = document.getElementById('smsDetailImg');
@@ -3162,8 +3231,9 @@ Return ONLY a JSON array of objects, each with:
     }
 
     let pendingReviewItems = [];
-    function openSmsReview(items) {
+    function openSmsReview(items, sourceRawText = '') {
       const isEn = state.lang === 'en';
+      const fallbackRaw = String(sourceRawText || document.getElementById('smsInput')?.value || '').trim();
       pendingReviewItems = items.map(it => {
         const rawAmt = Math.max(0.001, Number(it.amount) || 0);
         const cur = String(it.currency || 'OMR').toUpperCase();
@@ -3179,7 +3249,8 @@ Return ONLY a JSON array of objects, each with:
         const validCats = typeVal === 'income' ? INCOME_CATEGORIES : (typeVal === 'excluded' ? EXCLUDED_CATEGORIES : getAllExpenseOptions());
         const catVal = validCats.includes(it.category) ? it.category : (validCats[0] || 'تسوق ومستلزمات');
         const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(it.date || '') ? it.date : new Date().toISOString().slice(0, 10);
-        return { amount: omrAmt, type: typeVal, category: catVal, note: noteStr, date: dateVal };
+        const rawMsg = String(it.rawSms || it.rawText || fallbackRaw || '').trim();
+        return { amount: omrAmt, type: typeVal, category: catVal, note: noteStr, date: dateVal, rawSms: rawMsg };
       });
       renderSmsReviewList();
       document.getElementById('smsInputView').classList.add('hidden');
@@ -3259,6 +3330,7 @@ Return ONLY a JSON array of objects, each with:
       pendingReviewItems.forEach((it, idx) => {
         if (!it.amount || it.amount <= 0) return;
         const m = getFinancialCycle(it.date);
+        const rawTxt = (it.rawSms || '').trim();
         state.transactions.push({
           id: Date.now() + idx,
           month: m,
@@ -3266,7 +3338,9 @@ Return ONLY a JSON array of objects, each with:
           amount: Number(it.amount),
           category: it.category,
           note: it.note || 'عملية',
-          date: it.date
+          date: it.date,
+          rawSms: rawTxt,
+          rawText: rawTxt
         });
         savedCnt++;
       });
@@ -3298,7 +3372,7 @@ Text:
 ${rawTextCheck}`;
           const extracted = await callGeminiAPI([{ text: prompt }], true);
           if (Array.isArray(extracted) && extracted.length > 0) {
-            openSmsReview(extracted);
+            openSmsReview(extracted, rawTextCheck);
             btn.disabled = false;
             btn.textContent = origTxt;
             return;
@@ -3811,7 +3885,7 @@ ${rawTextCheck}`;
           ], true);
           if (Array.isArray(extracted) && extracted.length > 0) {
             statusEl.textContent = state.lang === 'en' ? 'Extracted! Review below.' : 'تم الاستخراج بنجاح! راجع العمليات.';
-            openSmsReview(extracted);
+            openSmsReview(extracted, state.lang === 'en' ? '[Receipt / Screenshot]' : '[صورة فاتورة / لقطة شاشة]');
           } else {
             statusEl.textContent = state.lang === 'en' ? 'No transactions found in image.' : 'لم يتم العثور على عمليات واضحة في الصورة.';
           }
